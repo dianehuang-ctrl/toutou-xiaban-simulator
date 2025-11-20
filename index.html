@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>偷偷下班 Simulator - 最终修复版</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        /* --- 1. 全局基础样式 --- */
+        body { 
+            margin: 0; 
+            background: #111; 
+            overflow: hidden; /* 禁止滚动 */
+            font-family: "Courier New", monospace; 
+            touch-action: none; /* 禁止手机双击缩放 */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            color: white;
+        }
+
+        /* --- 2. 游戏画布 --- */
+        canvas { 
+            background: #d0d0d0; 
+            border: 4px solid #4a4a4a; 
+            box-shadow: 0 0 30px rgba(0,0,0,0.8); 
+            image-rendering: pixelated; /* 像素风格清晰化 */
+            max-width: 100%;
+            max-height: 65vh; 
+            display: none; /* 初始隐藏，等点击开始后显示 */
+            transition: filter 0.5s ease;
+        }
+
+        /* --- 3. 开场界面 (职场图鉴) - 强制置顶 --- */
+        #start-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #222;
+            z-index: 999; /* 最高层级 */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            padding-top: 40px;
+            overflow-y: auto; /* 允许垂直滚动 */
+        }
+        .roster-container {
+            width: 90%;
+            max-width: 600px;
+            padding-bottom: 50px;
+            text-align: center;
+        }
+        .roster-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+            text-align: left;
+        }
+        .roster-card {
+            background: #333;
+            padding: 12px;
+            border-radius: 5px;
+            border-left: 5px solid #555;
+        }
+        .roster-name { font-size: 18px; font-weight: bold; color: #fff; }
+        .roster-title { font-size: 14px; color: #aaa; font-style: italic; margin-bottom: 5px;}
+        .roster-desc { font-size: 12px; color: #ddd; line-height: 1.4; }
+        
+        .btn-start {
+            background: #00d2ff; color: #000; border: none; padding: 15px 40px;
+            font-size: 22px; font-weight: bold; cursor: pointer; 
+            font-family: "Courier New", monospace; margin: 30px 0;
+            border-radius: 5px; box-shadow: 0 0 10px #00d2ff;
+        }
+        .btn-start:active { transform: scale(0.95); }
+
+        /* --- 4. 游戏内 UI --- */
+        #ui { 
+            position: absolute; top: 10px; width: 100%; text-align: center; pointer-events: none; z-index: 10;
+            text-shadow: 1px 1px 2px black; display: none;
+        }
+        
+        #pressure-warning {
+            position: absolute; top: 15%; width: 100%; text-align: center; font-size: 20px; font-weight: bold;
+            color: #ff4444; text-shadow: 2px 2px 0 #000; display: none; z-index: 15;
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse { 0% { opacity: 0.5; transform: scale(1); } 50% { opacity: 1; transform: scale(1.1); } 100% { opacity: 0.5; transform: scale(1); } }
+        
+        #skill-container {
+            position: absolute; top: 60px; left: 50%; transform: translateX(-50%); width: 200px; height: 30px;
+            background: rgba(0,0,0,0.5); border: 2px solid #fff; border-radius: 15px; display: none;
+            align-items: center; justify-content: center; font-weight: bold; font-size: 14px; pointer-events: none;
+        }
+        #skill-bar { position: absolute; left: 0; top: 0; height: 100%; width: 100%; background: #00d2ff; border-radius: 13px; z-index: -1; transition: width 0.1s linear; }
+
+        /* --- 5. 手机虚拟按键 --- */
+        #mobile-controls {
+            display: none; position: absolute; bottom: 20px; width: 100%; height: 160px; justify-content: space-between; padding: 0 20px; box-sizing: border-box; z-index: 50; pointer-events: none; /* 穿透空白区域 */
+        }
+        .d-pad { position: relative; width: 140px; height: 140px; pointer-events: auto; }
+        .d-btn { position: absolute; width: 45px; height: 45px; background: rgba(255, 255, 255, 0.2); border: 2px solid rgba(255, 255, 255, 0.5); border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 20px; user-select: none; }
+        .d-btn:active, .d-btn.active { background: rgba(255, 255, 255, 0.6); color: #000; }
+        .btn-up { top: 0; left: 47.5px; } .btn-down { bottom: 0; left: 47.5px; } .btn-left { top: 47.5px; left: 0; } .btn-right { top: 47.5px; right: 0; }
+        .action-btn { width: 90px; height: 90px; background: rgba(0, 210, 255, 0.3); border: 3px solid #00d2ff; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #fff; font-size: 14px; text-align: center; align-self: center; margin-right: 20px; user-select: none; pointer-events: auto; }
+        .action-btn:active, .action-btn.active { background: rgba(0, 210, 255, 0.8); transform: scale(0.95); }
+
+        /* --- 6. 弹窗 --- */
+        .message-screen {
+            position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%); width: 85%; max-width: 450px; font-size: 20px; font-weight: bold; text-align: center; line-height: 1.6; display: none; z-index: 1000; background: rgba(0,0,0,0.95); padding: 25px; border: 4px double #fff; border-radius: 10px; white-space: pre-wrap;
+        }
+        .win-color { color: #4CAF50; } .lose-color { color: #ff4444; } .sub-text { font-size: 14px; color: #aaa; margin-top: 15px; display: block; font-weight: normal;}
+    </style>
+</head>
+<body>
+
+    <div id="start-screen">
+        <div class="roster-container">
+            <h1 style="margin-bottom: 5px;">偷偷下班 Simulator</h1>
+            <p style="color:#888; margin-top:0;">目标：18:00 准时闪人</p>
+            
+            <div style="border-top: 1px solid #444; margin: 15px 0;"></div>
+            <h3 style="text-align:left;">同事图鉴 (Know Your Enemy):</h3>
+            
+            <div class="roster-grid">
+                <div class="roster-card" style="border-color: #b71c1c;">
+                    <div class="roster-name">Mr. Stone</div>
+                    <div class="roster-title">CEO / 老板</div>
+                    <div class="roster-desc">视线极长。守在门口。绝不允许任何人在他之前离开。</div>
+                </div>
+                <div class="roster-card" style="border-color: #6a0dad;">
+                    <div class="roster-name">Kevin</div>
+                    <div class="roster-title">Senior Dev / 卷王</div>
+                    <div class="roster-desc">机械式工作。极其痛恨早退的人。视线范围稳定。</div>
+                </div>
+                <div class="roster-card" style="border-color: #f06292;">
+                    <div class="roster-name">Linda</div>
+                    <div class="roster-title">HR Manager / 八卦精</div>
+                    <div class="roster-desc">视线摆动极快。任何风吹草动都会吸引她的注意。</div>
+                </div>
+                <div class="roster-card" style="border-color: #546e7a;">
+                    <div class="roster-name">Tony</div>
+                    <div class="roster-title">Sales Lead / 老油条</div>
+                    <div class="roster-desc">经常不在状态，视线范围小，容易糊弄。</div>
+                </div>
+                <div class="roster-card" style="border-color: #8bc34a;">
+                    <div class="roster-name">Daisy</div>
+                    <div class="roster-title">Intern / 实习生</div>
+                    <div class="roster-desc">坐在老板对面，为了转正拼命表现。</div>
+                </div>
+            </div>
+
+            <p style="font-size:14px; color:#ffeb3b; background:#333; padding:5px;">⚠ 警告：当屏幕变暗显示"空气安静"时，绝对不能动！</p>
+            <button class="btn-start" onclick="window.game.start()">打卡上班 (START)</button>
+        </div>
+    </div>
+
+    <div id="ui"><h3>当前时间: 18:00:01</h3></div>
+    <div id="pressure-warning">⚠ 空气突然安静... 别动！ ⚠</div>
+    
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <div id="skill-container">
+        <div id="skill-bar"></div>
+        <span id="skill-text">打破沉默 (Space)</span>
+    </div>
+
+    <div id="mobile-controls">
+        <div class="d-pad">
+            <div class="d-btn btn-up" id="btn-w">▲</div>
+            <div class="d-btn btn-left" id="btn-a">◀</div>
+            <div class="d-btn btn-right" id="btn-d">▶</div>
+            <div class="d-btn btn-down" id="btn-s">▼</div>
+        </div>
+        <div class="action-btn" id="btn-skill">打破<br>沉默</div>
+    </div>
+
+    <div id="message-box" class="message-screen"></div>
+
+<script>
+window.onload = function() {
+    // 游戏全局对象，方便调用
+    window.game = {};
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startScreen = document.getElementById('start-screen');
+    const ui = document.getElementById('ui');
+    const skillContainer = document.getElementById('skill-container');
+    const skillBar = document.getElementById('skill-bar');
+    const skillText = document.getElementById('skill-text');
+    const messageBox = document.getElementById('message-box');
+    const mobileControls = document.getElementById('mobile-controls');
+    const pressureWarning = document.getElementById('pressure-warning');
+
+    const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 800;
+
+    // --- 文案库 ---
+    const WIN_MESSAGES = [
+        "【下班成功】\nMr. Stone 还在改PPT，\n而你已经冲向了地铁站。",
+        "【逃脱大师】\nLinda 刚想回头跟你聊八卦，\n发现座位已经是空的了。",
+        "【完美潜行】\nKevin 抬头看了一眼：\n'现在的年轻人手脚真快...'"
+    ];
+    const LOSE_MESSAGES = [
+        "【被抓现行】\nMr. Stone: '既然你这么闲，\n把这份财报整理一下。'",
+        "【社会性死亡】\n空气安静时发出了响声。\n全员回头行注目礼。",
+        "【被举报】\nLinda 大喊一声：\n'哎呀！你怎么这就走啦？'",
+        "【失败】\nTony 递给你一支烟：\n'别急嘛，陪哥再聊五毛钱的。'"
+    ];
+    const NPC_THOUGHTS = ["想回家...", "谁敢第一个走？", "假装很忙", "老板别看我", "今晚吃火锅", "键盘敲响点"];
+
+    // --- 配置 ---
+    const SPEED = 3; 
+    const PLAYER_SIZE = 24; 
+    const SKILL_COOLDOWN = 400; 
+    const DISTRACTION_DURATION = 200; 
+    const PRESSURE_CYCLE = 500; 
+    const PRESSURE_DURATION = 180; 
+
+    // --- 状态变量 ---
+    let gameStarted = false;
+    let isGameOver = false;
+    let hasWon = false;
+    let cooldownTimer = 0; 
+    let distractionTimer = 0; 
+    let pressureTimer = 0; 
+    let isPressureActive = false; 
+    let thoughtTimer = 0; 
+
+    const toRad = (deg) => deg * Math.PI / 180;
+    const keys = {};
+
+    // --- 事件监听 ---
+    window.addEventListener('keydown', (e) => {
+        keys[e.key] = true; keys[e.code] = true;
+        if ((isGameOver || hasWon) && e.key.toLowerCase() === 'r') resetGame();
+    });
+    window.addEventListener('keyup', (e) => { keys[e.key] = false; keys[e.code] = false; });
+
+    function bindTouch(btnId, keyCodes) {
+        const btn = document.getElementById(btnId);
+        if(!btn) return;
+        const startAction = (e) => {
+            e.preventDefault(); btn.classList.add('active');
+            keyCodes.forEach(k => keys[k] = true);
+            if (isGameOver || hasWon) resetGame();
+        };
+        const endAction = (e) => {
+            e.preventDefault(); btn.classList.remove('active');
+            keyCodes.forEach(k => keys[k] = false);
+        };
+        btn.addEventListener('touchstart', startAction, {passive: false});
+        btn.addEventListener('touchend', endAction, {passive: false});
+        btn.addEventListener('mousedown', startAction);
+        btn.addEventListener('mouseup', endAction);
+        btn.addEventListener('mouseleave', endAction);
+    }
+    if(isMobile) {
+        bindTouch('btn-w', ['w', 'ArrowUp']);
+        bindTouch('btn-s', ['s', 'ArrowDown']);
+        bindTouch('btn-a', ['a', 'ArrowLeft']);
+        bindTouch('btn-d', ['d', 'ArrowRight']);
+        bindTouch('btn-skill', ['Space']);
+    }
+
+    // --- 游戏对象 ---
+    const desks = [
+        { x: 140, y: 160, w: 130, h: 70, label: "Kevin", title: "Senior Dev", hasNpc: true, dir: 'down', eyeDir: 90, range: 180, fov: 50, swing: 30, speed: 0.4, color: '#6a0dad' }, 
+        { x: 350, y: 160, w: 130, h: 70, label: "Linda", title: "HR", hasNpc: true, dir: 'down', eyeDir: 90, range: 240, fov: 80, swing: 70, speed: 1.8, color: '#f06292' }, 
+        { x: 560, y: 160, w: 130, h: 70, label: "Mr. Stone", title: "BOSS", hasNpc: true, dir: 'down', eyeDir: 100, range: 280, fov: 55, swing: 90, speed: 0.7, color: '#b71c1c' }, 
+        { x: 140, y: 380, w: 130, h: 70, label: "Me", title: "Junior", hasNpc: false, isPlayerDesk: true },
+        { x: 350, y: 380, w: 130, h: 70, label: "Tony", title: "Sales", hasNpc: true, dir: 'up', eyeDir: 270, range: 140, fov: 100, swing: 15, speed: 0.3, color: '#546e7a' }, 
+        { x: 560, y: 380, w: 130, h: 70, label: "Daisy", title: "Intern", hasNpc: true, dir: 'up', eyeDir: 270, range: 170, fov: 70, swing: 45, speed: 1.2, color: '#8bc34a' } 
+    ];
+    const printer = { x: 280, y: 280, w: 60, h: 60, type: "obj", label: "复印机", isPrinter: true, printAnim: 0 };
+    const obstacles = [
+        { x: 0, y: 100, w: 80, h: 400, type: "wall", label: "文件柜" },
+        { x: 0, y: 0, w: 650, h: 100, type: "wall", label: "会议室" },
+        printer, 
+        { x: 490, y: 280, w: 60, h: 60, type: "obj", label: "饮水机" },
+        { x: 750, y: 100, w: 50, h: 500, type: "wall", label: "" } 
+    ];
+
+    desks.forEach(d => {
+        if(d.hasNpc) {
+            d.npcX = d.x + d.w / 2 - PLAYER_SIZE/2; 
+            d.npcY = (d.dir === 'down') ? d.y + d.h - 10 : d.y - 15; 
+            d.eyeX = d.x + d.w / 2;
+            d.eyeY = (d.dir === 'down') ? d.y + d.h : d.y; 
+            d.baseDir = d.eyeDir; 
+            d.currentAngle = d.eyeDir; 
+            d.swingOffset = 0; d.swingDir = 1; d.thought = ""; d.thoughtTimer = 0;
+        }
+    });
+    let player = { x: 160, y: 470, w: PLAYER_SIZE, h: PLAYER_SIZE, color: '#007bff', dir: 'up' }; 
+
+    // --- 核心逻辑 ---
+    window.game.start = function() {
+        startScreen.style.display = 'none';
+        canvas.style.display = 'block';
+        ui.style.display = 'block';
+        skillContainer.style.display = 'flex';
+        if (isMobile) mobileControls.style.display = 'flex';
+        
+        gameStarted = true;
+        gameLoop();
+    };
+
+    function showMessage(type) {
+        let msgs = (type === 'win') ? WIN_MESSAGES : LOSE_MESSAGES;
+        let colorClass = (type === 'win') ? 'win-color' : 'lose-color';
+        let text = msgs[Math.floor(Math.random() * msgs.length)];
+        let restartHint = isMobile ? "(点击任意按钮重试)" : "(按 R 键再玩一次)";
+        messageBox.innerHTML = `<span class="${colorClass}">${text}</span><span class="sub-text">${restartHint}</span>`;
+        messageBox.style.display = 'block';
+    }
+
+    function resetGame() {
+        player.x = 160; player.y = 470; player.dir = 'up';
+        isGameOver = false; hasWon = false;
+        cooldownTimer = 0; distractionTimer = 0; printer.printAnim = 0;
+        pressureTimer = 0; isPressureActive = false;
+        desks.forEach(d => { if(d.hasNpc) d.thought = ""; });
+        messageBox.style.display = 'none';
+        pressureWarning.style.display = 'none';
+        canvas.style.filter = "none";
+        gameLoop();
+    }
+
+    function activateSkill() {
+        if (cooldownTimer > 0 || isGameOver || hasWon) return; 
+        cooldownTimer = SKILL_COOLDOWN;
+        distractionTimer = DISTRACTION_DURATION;
+        printer.printAnim = 60; 
+        if (isPressureActive) {
+            isPressureActive = false; pressureTimer = 0;
+            pressureWarning.innerText = "打破沉默！混乱开始！";
+            pressureWarning.style.color = "#00ff00";
+            setTimeout(() => { pressureWarning.style.display = 'none'; pressureWarning.style.color = "#ff4444"; }, 1500);
+            canvas.style.filter = "none";
+        }
+    }
+
+    function checkCollision(rect1, rect2) {
+        return (rect1.x < rect2.x + rect2.w && rect1.x + rect1.w > rect2.x && rect1.y < rect2.y + rect2.h && rect1.y + rect1.h > rect2.y);
+    }
+
+    function isPointInSector(px, py, eyeX, eyeY, range, currentAngleDeg, fovDeg) {
+        let dx = px - eyeX; let dy = py - eyeY;
+        let dist = Math.sqrt(dx*dx + dy*dy);
+        if (dist > range) return false;
+        let angleToPoint = Math.atan2(dy, dx) * 180 / Math.PI; 
+        let angleDiff = Math.abs(angleToPoint - currentAngleDeg);
+        if (angleDiff > 180) angleDiff = 360 - angleDiff;
+        return angleDiff <= fovDeg / 2;
+    }
+
+    function update() {
+        if (isGameOver || hasWon) return;
+        if (keys['Space']) activateSkill();
+
+        if (distractionTimer <= 0) { 
+            pressureTimer++;
+            if (!isPressureActive && pressureTimer > PRESSURE_CYCLE) {
+                isPressureActive = true; pressureTimer = 0;
+                pressureWarning.innerText = "⚠ 空气突然安静... 别动！ ⚠";
+                pressureWarning.style.display = 'block';
+                canvas.style.filter = "brightness(0.6) sepia(0.3) hue-rotate(180deg)";
+            } else if (isPressureActive && pressureTimer > PRESSURE_DURATION) {
+                isPressureActive = false; pressureTimer = 0;
+                pressureWarning.style.display = 'none';
+                canvas.style.filter = "none";
+            }
+        }
+
+        if (distractionTimer > 0) distractionTimer--;
+        if (cooldownTimer > 0) {
+            cooldownTimer--;
+            let pct = 100 - (cooldownTimer / SKILL_COOLDOWN * 100);
+            skillBar.style.width = pct + "%"; skillText.innerText = "冷却中..."; skillBar.style.backgroundColor = "#555";
+        } else {
+            skillBar.style.width = "100%"; skillText.innerText = isMobile ? "黑客技能" : "打破沉默 (Space)"; skillBar.style.backgroundColor = "#00d2ff";
+        }
+
+        let moved = false;
+        let nextX = player.x; let nextY = player.y; let newDir = player.dir;
+        if (keys['w'] || keys['ArrowUp']) { nextY -= SPEED; newDir = 'up'; moved = true; }
+        if (keys['s'] || keys['ArrowDown']) { nextY += SPEED; newDir = 'down'; moved = true; }
+        if (keys['a'] || keys['ArrowLeft']) { nextX -= SPEED; newDir = 'left'; moved = true; }
+        if (keys['d'] || keys['ArrowRight']) { nextX += SPEED; newDir = 'right'; moved = true; }
+        if (moved) player.dir = newDir;
+
+        if (isPressureActive && moved) { isGameOver = true; showMessage('lose'); return; }
+
+        let collision = false;
+        if (nextX < 0 || nextY < 0 || nextX > canvas.width - player.w || nextY > canvas.height - player.h) collision = true;
+        const futurePlayer = { x: nextX, y: nextY, w: player.w, h: player.h };
+        for (let desk of desks) { if (!desk.isPlayerDesk && checkCollision(futurePlayer, desk)) collision = true; }
+        for (let obs of obstacles) { if (checkCollision(futurePlayer, obs)) collision = true; }
+        if (!collision) { player.x = nextX; player.y = nextY; }
+
+        thoughtTimer++;
+        if (thoughtTimer > 100) {
+            thoughtTimer = 0;
+            let activeNpcs = desks.filter(d => d.hasNpc);
+            let randomNpc = activeNpcs[Math.floor(Math.random() * activeNpcs.length)];
+            if(Math.random() > 0.5) {
+                randomNpc.thought = NPC_THOUGHTS[Math.floor(Math.random() * NPC_THOUGHTS.length)];
+                randomNpc.thoughtTimer = 120; 
+            }
+        }
+
+        desks.forEach(npc => {
+            if (!npc.hasNpc) return;
+            if(npc.thoughtTimer > 0) npc.thoughtTimer--; else npc.thought = "";
+
+            if (distractionTimer > 0) {
+                let dx = (printer.x + printer.w/2) - npc.eyeX; let dy = (printer.y + printer.h/2) - npc.eyeY;
+                let targetAngle = Math.atan2(dy, dx) * 180 / Math.PI;
+                let diff = targetAngle - npc.currentAngle;
+                while (diff < -180) diff += 360; while (diff > 180) diff -= 360;
+                npc.currentAngle += diff * 0.05; npc.currentFov = npc.fov * 0.5; 
+            } else if (isPressureActive) {
+                npc.currentFov = npc.fov * 0.8;
+                let diff = npc.baseDir - npc.currentAngle;
+                while (diff < -180) diff += 360; while (diff > 180) diff -= 360;
+                npc.currentAngle += diff * 0.1;
+            } else {
+                npc.currentFov = npc.fov; 
+                npc.swingOffset += npc.speed * npc.swingDir;
+                if (Math.abs(npc.swingOffset) > npc.swing) npc.swingDir *= -1;
+                npc.currentAngle = npc.baseDir + npc.swingOffset;
+            }
+            if (npc.currentAngle > 180) npc.currentAngle -= 360;
+            if (npc.currentAngle < -180) npc.currentAngle += 360;
+
+            let points = [ {x: player.x, y: player.y}, {x: player.x + player.w, y: player.y}, {x: player.x, y: player.y + player.h}, {x: player.x + player.w, y: player.y + player.h} ];
+            for(let p of points) {
+                if (isPointInSector(p.x, p.y, npc.eyeX, npc.eyeY, npc.range, npc.currentAngle, npc.currentFov || npc.fov)) {
+                    isGameOver = true; showMessage('lose'); break;
+                }
+            }
+        });
+
+        if (printer.printAnim > 0) printer.printAnim--;
+        if (player.x > 680 && player.y < 80) { hasWon = true; showMessage('win'); }
+    }
+
+    function drawPixelRect(x, y, w, h, color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(Math.floor(x), Math.floor(y), Math.floor(w), Math.floor(h));
+    }
+
+    function drawPixelPerson(x, y, dir, color, isPlayer = false) {
+        drawPixelRect(x + 4, y + 10, 16, 14, color); 
+        drawPixelRect(x + 7, y + 2, 10, 8, '#f1c27d'); 
+        drawPixelRect(x + 8, y + 2, 8, 3, '#333'); 
+        let eyeOffX = (dir === 'left') ? -2 : (dir === 'right' ? 2 : 0);
+        drawPixelRect(x + 9 + eyeOffX, y + 5, 2, 2, '#111'); 
+        drawPixelRect(x + 13 + eyeOffX, y + 5, 2, 2, '#111'); 
+        if (dir === 'up' || dir === 'down' || dir === 'left' || dir === 'right') { 
+            drawPixelRect(x + 2, y + 12, 3, 8, color); 
+            drawPixelRect(x + 19, y + 12, 3, 8, color); 
+        }
+        if (isPlayer) drawPixelRect(x + 10, y - 4, 4, 4, '#ffeb3b'); 
+    }
+
+    function draw() {
+        if(!gameStarted) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        for(let i=0; i<canvas.width; i+=40) {
+            for(let j=0; j<canvas.height; j+=40) {
+                ctx.fillStyle = ((Math.floor(i/40) + Math.floor(j/40)) % 2 === 0) ? '#c0c0c0' : '#b0b0b0';
+                ctx.fillRect(i,j,40,40);
+            }
+        }
+
+        desks.forEach(npc => {
+            if (!npc.hasNpc) return;
+            ctx.save(); ctx.translate(npc.eyeX, npc.eyeY);
+            ctx.beginPath(); ctx.moveTo(0, 0);
+            let useFov = npc.currentFov || npc.fov;
+            let startAngle = toRad(npc.currentAngle - useFov/2);
+            let endAngle = toRad(npc.currentAngle + useFov/2);
+            ctx.arc(0, 0, npc.range, startAngle, endAngle); ctx.closePath();
+            let gradient = ctx.createRadialGradient(0, 0, 10, 0, 0, npc.range);
+            if (distractionTimer > 0) { gradient.addColorStop(0, 'rgba(255, 255, 0, 0.6)'); gradient.addColorStop(1, 'rgba(255, 255, 0, 0)'); }
+            else if (isPressureActive) { gradient.addColorStop(0, 'rgba(0, 100, 255, 0.6)'); gradient.addColorStop(1, 'rgba(0, 0, 255, 0)'); }
+            else if (isGameOver || hasWon) { gradient.addColorStop(0, 'rgba(255, 0, 0, 0.7)'); gradient.addColorStop(1, 'rgba(255, 0, 0, 0.1)'); }
+            else { gradient.addColorStop(0, 'rgba(255, 100, 0, 0.6)'); gradient.addColorStop(1, 'rgba(255, 0, 0, 0)'); }
+            ctx.fillStyle = gradient; ctx.fill(); ctx.restore();
+        });
+
+        obstacles.forEach(obs => {
+            if (obs.isPrinter) {
+                drawPixelRect(obs.x, obs.y, obs.w, obs.h, '#444');
+                drawPixelRect(obs.x + 5, obs.y + 5, obs.w - 10, obs.h - 10, '#666'); 
+                if (obs.printAnim > 0) { drawPixelRect(obs.x + obs.w/2 - 2, obs.y - 5 - (obs.printAnim % 10)/2, 4, 8, '#eee'); drawPixelRect(obs.x + obs.w/2 + 3, obs.y - 5 - (obs.printAnim % 10)/2, 4, 8, '#eee'); }
+            } else { drawPixelRect(obs.x, obs.y, obs.w, obs.h, '#555'); }
+        });
+
+        desks.forEach(desk => {
+            drawPixelRect(desk.x, desk.y, desk.w, desk.h, desk.isPlayerDesk ? '#5cb85c' : '#8B4513'); 
+            drawPixelRect(desk.x, desk.y, desk.w, 2, '#ccc'); drawPixelRect(desk.x, desk.y, 2, desk.h, '#ccc');
+            drawPixelRect(desk.x + desk.w/2 - 20, desk.y + 5, 40, 25, '#333');
+            drawPixelRect(desk.x + desk.w/2 - 18, desk.y + 7, 36, 21, '#1a1a1a'); 
+            drawPixelRect(desk.x + desk.w/2 - 15, desk.y + 35, 30, 10, '#555');
+            
+            if (desk.hasNpc) {
+                drawPixelPerson(desk.npcX, desk.npcY, desk.dir, desk.color);
+                // 绘制心理气泡
+                if (desk.thought) {
+                    ctx.fillStyle = 'white'; ctx.font = "12px 'Courier New'"; ctx.textAlign = "center";
+                    let textWidth = ctx.measureText(desk.thought).width;
+                    ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(desk.npcX - textWidth/2 + 8, desk.npcY - 25, textWidth + 10, 20);
+                    ctx.fillStyle = "white"; ctx.fillText(desk.thought, desk.npcX + 13, desk.npcY - 11);
+                }
+            }
+            
+            // 绘制铭牌
+            ctx.fillStyle = 'rgba(255,255,255,0.9)';
+            ctx.font = "bold 12px 'Courier New'";
+            ctx.textAlign = "center";
+            ctx.fillText(desk.label, desk.x + desk.w/2, desk.y + 60);
+            ctx.font = "10px 'Courier New'";
+            ctx.fillStyle = 'rgba(255,255,255,0.6)';
+            if(desk.title) ctx.fillText(desk.title, desk.x + desk.w/2, desk.y + 72);
+        });
+
+        drawPixelPerson(player.x, player.y, player.dir, player.color, true);
+
+        if (isPressureActive) { ctx.fillStyle = "rgba(0, 0, 50, 0.2)"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+
+        drawPixelRect(680, 0, 120, 80, 'rgba(0, 255, 0, 0.2)');
+        ctx.strokeStyle = '#0f0'; ctx.lineWidth = 2; ctx.strokeRect(680, 0, 120, 80);
+        ctx.fillStyle = '#fff'; ctx.font = "bold 24px 'Courier New'"; ctx.textAlign = "center"; ctx.fillText("EXIT", 740, 45);
+    }
+
+    function gameLoop() {
+        update();
+        draw();
+        if (!isGameOver && !hasWon) requestAnimationFrame(gameLoop);
+    }
+};
+</script>
+</body>
+</html>
